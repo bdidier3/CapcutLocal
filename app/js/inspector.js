@@ -9,6 +9,9 @@ import { invalidateText } from './compose.js';
 import { FONTS, fontCss, TEXT_STYLES, applyStyle, ANCHORS } from './fonts.js';
 import { detecterTemps, dejaAnalyse, tempsTimeline } from './beats.js';
 
+/** Duree d'un fondu du son : `s` secondes, sans depasser la moitie du clip. */
+function fonduSon(clip, s) { return Math.max(0, Math.min(s, clip.dur / 2)); }
+
 export class Inspector {
   constructor(host, store, player, lib, overlay) {
     this.host = host;
@@ -191,6 +194,7 @@ export class Inspector {
       mk('Muet', (c) => { c.mute = true; }),
       mk('Son actif', (c) => { c.mute = false; }),
       mk('Fondu 0,5 s', (c) => { c.fadeIn = c.fadeOut = 0.5; c.aFadeIn = c.aFadeOut = 0.5; }),
+      mk('Fondu son 10 s', (c) => { c.aFadeIn = c.aFadeOut = fonduSon(c, 10); }),
       mk('Sans fondu', (c) => { c.fadeIn = c.fadeOut = c.aFadeIn = c.aFadeOut = 0; }),
       mk('Reinitialiser', (c) => { c.x = 0; c.y = 0; c.scale = 1; c.rot = 0; c.opacity = 1; c.kf = {}; }),
     ));
@@ -485,11 +489,23 @@ export class Inspector {
   // --------------------------------------------------------------------- audio
 
   _audio(clip) {
+    // Fondu du son en un clic : le volume monte sur les 10 premieres secondes
+    // et redescend sur les 10 dernieres (la moitie du clip s'il est plus court).
+    // Les poignees vertes en haut du clip, dans la timeline, l'ajustent ensuite.
+    const fondu = (label, s) => el('button', {
+      class: 'btn sm', text: label,
+      onclick: () => {
+        this.store.edit(label, () => { clip.aFadeIn = clip.aFadeOut = fonduSon(clip, s); });
+        this.player.invalidate();
+        this.sync();
+      },
+    });
     return this.section('audio', 'Audio',
       this.check(clip, 'mute', 'Muet'),
       this.ctrl({ host: clip, prop: 'volume', label: 'Volume', min: 0, max: 3, step: 0.01, pct: true, def: 1 }),
-      this.ctrl({ host: clip, prop: 'aFadeIn', label: 'Fondu entrant', min: 0, max: Math.max(0.1, clip.dur / 2), step: 0.01, unit: ' s', def: 0 }),
-      this.ctrl({ host: clip, prop: 'aFadeOut', label: 'Fondu sortant', min: 0, max: Math.max(0.1, clip.dur / 2), step: 0.01, unit: ' s', def: 0 }));
+      el('div', { class: 'btn-grid' }, fondu('Fondu son 10 s', 10), fondu('Fondu son 3 s', 3), fondu('Sans fondu son', 0)),
+      this.ctrl({ host: clip, prop: 'aFadeIn', label: 'Fondu du son au debut', min: 0, max: Math.max(0.1, clip.dur / 2), step: 0.01, unit: ' s', def: 0 }),
+      this.ctrl({ host: clip, prop: 'aFadeOut', label: 'Fondu du son a la fin', min: 0, max: Math.max(0.1, clip.dur / 2), step: 0.01, unit: ' s', def: 0 }));
   }
 
   // -------------------------------------------------------------------- rythme

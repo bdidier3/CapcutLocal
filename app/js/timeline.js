@@ -289,7 +289,9 @@ export class Timeline {
       // info-bulle native
       cv.title = !h ? ''
         : h.zone === 'badge' ? h.badgeLabel + ' — cliquer pour retirer'
-        : h.zone === 'fade' ? (h.isFade === 'in' ? 'Fondu entrant' : 'Fondu sortant') + ' — glisser (jusqu\'au bord pour l\'enlever)'
+        : h.zone === 'fade' ? (h.fadeSon ? (h.isFade === 'in' ? 'Fondu du son au debut' : 'Fondu du son a la fin')
+          : (h.isFade === 'in' ? 'Fondu de l\'image au debut' : 'Fondu de l\'image a la fin'))
+          + ' — glisser (jusqu\'au bord pour l\'enlever)'
         : h.zone === 'mute' ? 'Couper / remettre le son'
         : h.zone === 'trans' ? 'Glisser pour un fondu enchaine'
         : '';
@@ -586,27 +588,38 @@ export class Timeline {
     });
   }
 
-  /** Poignee de fondu : video et audio couples, retour a zero = fondu enleve. */
+  /**
+   * Poignee de fondu, comme CapCut : celles du HAUT reglent le son (le volume
+   * monte et descend progressivement), celles du BAS l'image. Ramener la
+   * poignee au bord enleve le fondu. La duree s'affiche pendant le glissement.
+   */
   _dragFade(ev, h, x0) {
     const store = this.store;
     const clip = h.clip;
     const side = h.isFade;
-    const clipX = this.xOf(clip.t0);
-    const clipW = clip.dur * this.pps;
+    const son = !!h.fadeSon;
+    const [kIn, kOut] = son ? ['aFadeIn', 'aFadeOut'] : ['fadeIn', 'fadeOut'];
+    const v0 = clip[side === 'in' ? kIn : kOut] || 0;
     let started = false;
+    this._fadeDrag = { clipId: clip.id, side, son };
     drag(ev, {
       cursor: 'ew-resize',
       onMove: (dx) => {
-        if (!started) { store.beginLive('fondu'); started = true; }
-        const px = x0 + dx;
-        let v = side === 'in' ? (px - clipX) / this.pps : (clipX + clipW - px) / this.pps;
-        v = clamp(v, 0, clip.dur * 0.9);
-        if (v < 0.03) v = 0;                       // colle a zero : plus de fondu
-        if (side === 'in') { clip.fadeIn = v; clip.aFadeIn = v; }
-        else { clip.fadeOut = v; clip.aFadeOut = v; }
+        // depuis la valeur de depart : la poignee d'un fondu nul est decalee
+        // du bord pour rester attrapable, un simple clic ne cree rien
+        if (!started && Math.abs(dx) < 2) return;
+        if (!started) { store.beginLive(son ? 'fondu du son' : 'fondu'); started = true; }
+        let v = v0 + (side === 'in' ? dx : -dx) / this.pps;
+        // les deux fondus d'un clip ne se chevauchent pas
+        const autre = (side === 'in' ? clip[kOut] : clip[kIn]) || 0;
+        v = clamp(v, 0, Math.max(0, clip.dur - autre));
+        if (v * this.pps < 4) v = 0;               // colle au bord : plus de fondu
+        else if (Math.abs(v - Math.round(v)) * this.pps < 5) v = Math.round(v);   // aimant sur les secondes
+        clip[side === 'in' ? kIn : kOut] = v;
         store.changed();
+        if (son) this.player.invalidate();
       },
-      onEnd: () => { store.endLive(); this.player.invalidate(); },
+      onEnd: () => { this._fadeDrag = null; store.endLive(); this.player.invalidate(); this.draw(); },
     });
   }
 
@@ -822,6 +835,27 @@ export class Timeline {
     ctx.fill();
   }
 
+  /** Rampe du volume aux fondus du son : zone assombrie au-dessus d'une ligne. */
+  _drawFadesSon(ctx, clip, x, y, w, hgt) {
+    const fi = Math.min((clip.aFadeIn || 0) * this.pps, w);
+    const fo = Math.min((clip.aFadeOut || 0) * this.pps, w);
+    if (fi < 1 && fo < 1) return;
+    const haut = y + 3, bas = y + hgt - 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,.38)';
+    ctx.strokeStyle = '#8af0b4';
+    ctx.lineWidth = 1.6;
+    if (fi >= 1) {
+      ctx.beginPath(); ctx.moveTo(x, bas); ctx.lineTo(x + fi, haut); ctx.lineTo(x, haut); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x, bas); ctx.lineTo(x + fi, haut); ctx.stroke();
+    }
+    if (fo >= 1) {
+      ctx.beginPath(); ctx.moveTo(x + w, bas); ctx.lineTo(x + w - fo, haut); ctx.lineTo(x + w, haut); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(x + w, bas); ctx.lineTo(x + w - fo, haut); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   _drawClip(ctx, clip, track, ti, y) {
     const x = this.xOf(clip.t0);
     const w = Math.max(2, clip.dur * this.pps);
@@ -864,6 +898,10 @@ export class Timeline {
       ctx.fillStyle = 'rgba(0,0,0,.45)';
       ctx.beginPath(); ctx.moveTo(x + w, y); ctx.lineTo(x + w - fw, y); ctx.lineTo(x + w, y + hgt); ctx.fill();
     }
+
+    // fondus du son : rampe du volume, visible meme clip non selectionne
+    const sonClip = clip.kind !== 'text' && media && media.hasAudio;
+    if (sonClip) this._drawFadesSon(ctx, clip, x, y, w, hgt);
 
     // recouvrement (transition)
     if (ovPrev > 0) {
@@ -915,18 +953,53 @@ export class Timeline {
     if (w > 60) this._drawBadges(ctx, clip, track, ti, x, y, w, reserve);
 
     // --- poignees de fondu (comme CapCut) : glisser vers l'interieur
-    if (selected && w > 30) {
-      const fi = Math.min(clip.fadeIn * this.pps, w * 0.9);
-      const fo = Math.min(clip.fadeOut * this.pps, w * 0.9);
-      for (const [side, hx] of [['in', x + fi], ['out', x + w - fo]]) {
+    //   en haut : le son (clip selectionne ou survole) ; en bas : l'image
+    const survole = typeof this.hover === 'string' && this.hover.startsWith(clip.id);
+    const enCours = this._fadeDrag && this._fadeDrag.clipId === clip.id;
+    if (w > 30 && (selected || survole || enCours)) {
+      const poignee = (hx, hy, son) => {
         ctx.beginPath();
-        ctx.arc(hx, y + hgt - 11, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
+        if (son) roundRect(ctx, hx - 5, hy - 5, 10, 10, 2.5);
+        else ctx.arc(hx, hy, 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = son ? '#8af0b4' : '#ffffff';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(8,10,14,.8)';
+        ctx.strokeStyle = 'rgba(8,10,14,.85)';
         ctx.lineWidth = 1.2;
         ctx.stroke();
-        this.hit.push({ clip, track, ti, x: hx - 7, y: y + hgt - 18, w: 14, h: 14, isFade: side });
+      };
+      if (sonClip) {
+        const fi = Math.min((clip.aFadeIn || 0) * this.pps, w);
+        const fo = Math.min((clip.aFadeOut || 0) * this.pps, w);
+        const hy = y + 8;
+        for (const [side, hx] of [['in', Math.max(x + 6, x + fi)], ['out', Math.min(x + w - 6, x + w - fo)]]) {
+          poignee(hx, hy, true);
+          this.hit.push({ clip, track, ti, x: hx - 8, y: hy - 8, w: 16, h: 16, isFade: side, fadeSon: true });
+        }
+      }
+      const isAudioClip = track.kind === 'audio' || clip.kind === 'audio' || (media && !media.hasVideo && media.kind !== 'image');
+      if (selected && !isAudioClip) {
+        const fi = Math.min(clip.fadeIn * this.pps, w * 0.9);
+        const fo = Math.min(clip.fadeOut * this.pps, w * 0.9);
+        for (const [side, hx] of [['in', x + fi], ['out', x + w - fo]]) {
+          poignee(hx, y + hgt - 11, false);
+          this.hit.push({ clip, track, ti, x: hx - 7, y: y + hgt - 18, w: 14, h: 14, isFade: side });
+        }
+      }
+      // duree affichee pendant le glissement
+      if (enCours) {
+        const f = this._fadeDrag;
+        const v = f.son ? (f.side === 'in' ? clip.aFadeIn : clip.aFadeOut) : (f.side === 'in' ? clip.fadeIn : clip.fadeOut);
+        const txt = (f.son ? 'Son ' : 'Image ') + (v > 0 ? v.toFixed(1).replace('.', ',') + ' s' : 'sans fondu');
+        ctx.font = "600 11px 'Segoe UI Variable Text', 'Segoe UI', Inter, sans-serif";
+        const tw = ctx.measureText(txt).width + 14;
+        const ax = f.side === 'in' ? x + v * this.pps : x + w - v * this.pps;
+        const bx = clamp(ax - tw / 2, 2, this.W - tw - 2);
+        const by = f.son ? y + 18 : y + hgt - 40;
+        ctx.fillStyle = 'rgba(10,12,16,.92)';
+        roundRect(ctx, bx, by, tw, 19, 6); ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(txt, bx + 7, by + 10);
       }
     }
 
@@ -1204,6 +1277,7 @@ export class Timeline {
       row.classList.toggle('hidden-tr', !!tr.hidden);
       row.classList.toggle('locked', !!tr.locked);
       row.classList.toggle('magnetic', !!tr.magnetic);
+      row.classList.toggle('compact', tr.height < 44);   // trop basse pour le curseur de volume
       const [bEye, bMute, bLock, bMag] = row.querySelectorAll('button');
       if (!bEye || !bEye.querySelector('use')) return;
       // visibilite : seulement pour la video
@@ -1220,6 +1294,15 @@ export class Timeline {
       bLock.querySelector('use').setAttribute('href', tr.locked ? '#i-lock' : '#i-unlock');
       bLock.title = tr.locked ? 'Deverrouiller' : 'Verrouiller';
       bMag.classList.toggle('act', !!tr.magnetic);
+      // volume de la piste
+      const vol = tr.volume ?? 1;
+      const rVol = row.querySelector('.tvol');
+      if (rVol) {
+        if (document.activeElement !== rVol) rVol.value = vol;
+        rVol.style.setProperty('--rempli', (vol / 2) * 100 + '%');
+        rVol.title = `Volume de « ${tr.name} » : ${Math.round(vol * 100)} % (double-clic : 100 %)`;
+        row.querySelector('.tvol-v').textContent = Math.round(vol * 100) + ' %';
+      }
       bMag.title = tr.magnetic
         ? 'Piste collee : aucun trou, le premier clip demarre a 0:00 (cliquer pour liberer)'
         : 'Piste libre (cliquer pour coller les clips sans trou)';
@@ -1237,6 +1320,25 @@ export class Timeline {
       s.append(u);
       return s;
     };
+    // Volume de la piste : un seul point d'annulation par glissement, comme
+    // les curseurs de l'inspecteur. 0 a 200 % : au-dela de 100 %, l'export
+    // amplifie ; l'apercu, lui, plafonne au volume maximal du navigateur.
+    const trackDe = () => store.project.tracks.find((t) => t.id === row.dataset.id);
+    const reglerVol = (v) => {
+      const tr = trackDe();
+      if (!tr) return;
+      tr.volume = clamp(Math.round(v * 100) / 100, 0, 2);
+      store.changed();
+      this.player.invalidate();
+    };
+    const vol = el('input', {
+      class: 'tvol', type: 'range', min: 0, max: 2, step: 0.01, value: track.volume ?? 1,
+    });
+    vol.addEventListener('pointerdown', (e) => { e.stopPropagation(); store.beginLive('volume de la piste'); });
+    vol.addEventListener('input', () => reglerVol(parseFloat(vol.value)));
+    vol.addEventListener('change', () => store.endLive());
+    vol.addEventListener('dblclick', () => { store.snapshot('volume de la piste'); reglerVol(1); });
+    vol.addEventListener('keydown', (e) => e.stopPropagation());   // les fleches ne bougent pas la tete
     const row = el('div', { class: 'tl-head' },
       el('span', { class: 'tn', text: track.name }),
       el('div', { class: 'tbtns' },
@@ -1300,6 +1402,8 @@ export class Timeline {
           },
         }, ic('more')),
       ),
+      // 2e ligne : volume de la piste
+      el('div', { class: 'tvol-row' }, vol, el('span', { class: 'tvol-v' })),
       // poignee de hauteur : glisser pour agrandir / rétrécir la piste
       el('div', {
         class: 'tr-grip', title: 'Glisser pour changer la hauteur de la piste',

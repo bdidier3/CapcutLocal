@@ -1748,10 +1748,39 @@ $('#btnEnd').onclick = () => {
   player.seek(d); timeline.ensureVisible(d);
 };
 $('#btnLoop').onclick = (e) => { player.loop = !player.loop; e.currentTarget.classList.toggle('on', player.loop); };
-$('#btnMute').onclick = (e) => {
-  player.audioOn = !player.audioOn;
-  e.currentTarget.querySelector('use').setAttribute('href', player.audioOn ? '#i-vol' : '#i-vol-off');
-  e.currentTarget.classList.toggle('on', !player.audioOn);
+// Volume d'ecoute de l'apercu : retenu d'une session a l'autre, sans effet
+// sur l'export (le mixage du projet se regle piste par piste et clip par clip).
+const PV_VOL_CLE = 'cutlocal.volumeApercu';
+function majSonApercu() {
+  const v = player.previewVolume;
+  const coupe = !player.audioOn || v <= 0;
+  const b = $('#btnMute');
+  b.querySelector('use').setAttribute('href', coupe ? '#i-vol-off' : '#i-vol');
+  b.classList.toggle('on', coupe);
+  const r = $('#pvVol');
+  if (document.activeElement !== r) r.value = v;
+  r.style.setProperty('--rempli', (player.audioOn ? v * 100 : 0) + '%');
+  r.title = `Volume de l'apercu : ${Math.round(v * 100)} % (n'affecte pas l'export — double-clic : 100 %)`;
+}
+{
+  const v = parseFloat(localStorage.getItem(PV_VOL_CLE));
+  if (!isNaN(v)) player.previewVolume = clamp(v, 0, 1);
+}
+const reglerVolApercu = (v) => {
+  player.previewVolume = clamp(v, 0, 1);
+  if (player.previewVolume > 0) player.audioOn = true;   // monter le son le remet
+  localStorage.setItem(PV_VOL_CLE, String(player.previewVolume));
+  player.invalidate();
+  majSonApercu();
+};
+$('#pvVol').addEventListener('input', (e) => reglerVolApercu(parseFloat(e.target.value)));
+$('#pvVol').addEventListener('dblclick', () => reglerVolApercu(1));
+majSonApercu();
+$('#btnMute').onclick = () => {
+  // curseur a zero : le haut-parleur affiche « coupe », un clic remet le son
+  if (player.previewVolume <= 0) reglerVolApercu(1);
+  else player.audioOn = !player.audioOn;
+  majSonApercu();
 };
 $('#btnSafe').onclick = (e) => { $('#safe').classList.toggle('on'); e.currentTarget.classList.toggle('on'); };
 $('#quality').onchange = (e) => player.setQuality(e.target.value === 'auto' ? 'auto' : parseFloat(e.target.value));

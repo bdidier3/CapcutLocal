@@ -67,6 +67,7 @@ export class Player extends Emitter {
     this._raf = 0;
     this._loopFn = this._tick.bind(this);
     this.audioOn = true;
+    this.previewVolume = 1;      // volume d'ecoute de l'apercu, sans effet sur l'export
     requestAnimationFrame(this._loopFn);
   }
 
@@ -474,8 +475,10 @@ export class Player extends Emitter {
         e.wantTime = want;
         const el = e.el;
         const g = gains.get(clip.id) ?? 0;
-        el.volume = clamp(g, 0, 1);
-        el.muted = !this.audioOn || g <= 0.0005;
+        // le volume d'ecoute s'applique par-dessus le mixage du projet
+        const gv = g * this.previewVolume;
+        el.volume = clamp(gv, 0, 1);
+        el.muted = !this.audioOn || gv <= 0.0005;
         // pendant le pre-chargement on positionne mais on ne lance pas encore :
         // ainsi image et son demarrent exactement ensemble
         if (this.playing && el.preload !== 'auto') el.preload = 'auto';
