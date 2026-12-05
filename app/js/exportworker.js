@@ -14,7 +14,7 @@ import { buildFrame } from './compose.js';
 import { ClipDecoder } from './decode.js';
 import { Mp4File, blobReader } from './mp4demux.js';
 import { activeAt, mediaOf, sourceTime } from './state.js';
-import { whenDrained } from './util.js';
+import { whenDrained, quantizerOpt } from './util.js';
 import { revivre, urlDe } from './fichierdistant.js';
 
 /** Bibliotheque minimale : juste ce dont le decodeur a besoin, sans DOM. */
@@ -135,7 +135,7 @@ self.onmessage = async (ev) => {
       });
       // premiere image du segment = image cle, pour que les tranches se recollent
       const opt = { keyFrame: n === seg.first || (n - seg.first) % o.gop === 0 };
-      if (o.quantizer != null) opt.avc = { quantizer: o.quantizer };
+      Object.assign(opt, quantizerOpt(o.config.codec, o.quantizer));
       encoder.encode(vf, opt);
       vf.close();
 

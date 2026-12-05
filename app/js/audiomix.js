@@ -60,7 +60,13 @@ async function decodeViaTrack(lib, media) {
     const limite = performance.now() + Math.max(20000, (media.duration || 10) * 1500);
     for (;;) {
       if (performance.now() > limite) break;
-      const { value, done } = await reader.read();
+      // Une lecture qui cale ne doit pas bloquer l'export indefiniment : sans
+      // nouveau son pendant 10 s, on garde ce qu'on a.
+      let minuteur;
+      const { value, done } = await Promise.race([
+        reader.read(),
+        new Promise((r) => { minuteur = setTimeout(() => r({ done: true }), 10000); }),
+      ]).finally(() => clearTimeout(minuteur));
       if (done || !value) break;
       rate = value.sampleRate || rate;
       chans = value.numberOfChannels || chans;

@@ -2140,10 +2140,10 @@ async function openExport() {
   //   definition (l'horizontale seulement si le projet l'est).
   // 60 i/s : la fluidite maximale acceptee par la plateforme.
   // H.264 : le seul codec lu partout, y compris a la reception TikTok.
-  // Qualite haute : ~55 Mb/s en 4K60, largement au-dessus de ce que TikTok
-  //   conserve apres recompression — inutile de monter plus haut, mais il ne
-  //   faut pas descendre : un debit serre fait « battre » l'image a chaque
-  //   image cle, tres visible sur un plan pose.
+  // Qualite haute : ~45 Mb/s en 4K60, l'ordre de grandeur de la video iPhone
+  //   elle-meme. Le fichier part vite sur le telephone (VLC) et reste bien
+  //   au-dessus de ce que TikTok garde apres recompression. L'ancien defaut
+  //   « Maximale » sortait 3 Go pour 2 min 20, sans difference visible.
   // Image cle toutes les 2 s : deux fois moins d'occasions de battre qu'avec
   //   une cle par seconde, et bien en deca de la limite des plateformes.
   // AAC 192 kb/s : le maximum utile pour de la video sociale.
@@ -2152,7 +2152,7 @@ async function openExport() {
   if (!res.selectedOptions.length) res.value = big ? big.w + 'x' + big.h : res.options[0].value;
   fps.value = FPS_PRESETS.includes(60) ? 60 : p.fps;
   cod.value = 'avc';
-  $('#exQual').value = 'max';
+  $('#exQual').value = 'high';
   $('#exAudio').value = '192000';
   $('#exRange').value = 'all';
   $('#exGop').value = Math.round((+fps.value || 30) * 2);
@@ -2168,7 +2168,8 @@ async function openExport() {
     $('#exBitrate').value = (br / 1e6).toFixed(br < 1e7 ? 1 : 0);
     const sel = $('#exRange').value === 'sel' && store.selectedClips.length;
     const d = sel ? selRange().to - selRange().from : projectDuration(p);
-    const size = (br + (+$('#exAudio').value || 0)) * d / 8;
+    const audioBr = +$('#exAudio').value || 0;
+    let size = (br + audioBr) * d / 8;
     let txt = `${w}×${h} · ${fps.value} i/s · ${fmtTime(d)} → environ ${fmtSize(size)}`;
     const info = $('#exInfo');
     info.classList.remove('warn');
@@ -2179,6 +2180,13 @@ async function openExport() {
         codec: cod.value, width: w, height: h, fps: +fps.value, bitrate: br, quality: $('#exQual').value,
       });
       if (token !== updToken) return;            // un autre reglage est arrive entre-temps
+      if (r.mode === 'quantizer') {
+        // qualite constante : le debit cible ne s'applique pas, on annonce le
+        // poids mesure pour ce palier
+        const { estimateBitrate } = await import('./exporter.js');
+        size = (estimateBitrate(w, h, +fps.value, $('#exQual').value) + audioBr) * d / 8;
+        txt = `${w}×${h} · ${fps.value} i/s · ${fmtTime(d)} → environ ${fmtSize(size)}`;
+      }
       // Pas d'estimation de duree ici : une mesure courte est dominee par le
       // demarrage de l'encodeur et se trompe d'un facteur 2 a 4. La vraie
       // estimation apparait pendant l'export, calculee sur les images encodees.

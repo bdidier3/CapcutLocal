@@ -4,7 +4,7 @@ import { buildFrame } from './compose.js';
 import { ClipDecoder } from './decode.js';
 import { mixdown, encodeAac } from './audiomix.js';
 import { activeAt, mediaOf, projectDuration, sourceTime } from './state.js';
-import { b64, clamp, yieldTask, whenDrained } from './util.js';
+import { b64, clamp, yieldTask, whenDrained, quantizerOpt } from './util.js';
 
 const REC_MAGIC = 0xc0def00d;
 const FLUSH_BYTES = 3 * 1024 * 1024;
@@ -45,8 +45,31 @@ export const FPS_PRESETS = [24, 25, 30, 50, 60, 120];
  * un plan peu anime. Mesure sur une source quasi fixe : le saut aux images cles
  * passe de 20,2 (debit variable) a 0,01 (quantizer), pour un fichier PLUS petit.
  */
-const QP = { low: 28, medium: 25, high: 21, max: 17 };
-export function quantizerFor(quality) { return QP[quality] || QP.high; }
+//
+// Les paliers sont regles pour un fichier qu'on peut envoyer au telephone sans
+// attendre. Mesure sur un rush iPhone 4K 60 i/s tres anime (foule, 10 s), en
+// H.264 materiel, ressemblance SSIM comparee a un quantificateur 17 :
+//   17 : 223 Mb/s (ancien « Maximale » — 3 Go pour 2 min 20, trois fois et
+//        demie le poids de la video iPhone d'origine)
+//   21 : 146 Mb/s · 0,992      28 : 64 Mb/s · 0,984      32 : 39 Mb/s · 0,975
+// A poids egal, la 4K a 32 vaut le 1080p a 24 (39 Mb/s, 0,975) : on garde donc
+// la definition et on joue sur la compression. Le HEVC materiel ne fait pas
+// mieux que le H.264 a quantificateur egal (58 contre 64 Mb/s a 28) : le H.264,
+// lu partout, reste le choix par defaut.
+const QP = { low: 34, medium: 32, high: 30, max: 24 };
+
+/**
+ * Debit MOYEN attendu en qualite constante, pour annoncer le poids du fichier.
+ * Le debit cible de `suggestBitrate` ne s'applique pas dans ce mode : l'annonce
+ * se trompait d'un facteur 2 (1,39 Go annonce, 3,06 Go obtenus).
+ * Bits par pixel et par image, mesures sur une video iPhone 4K 60 i/s.
+ */
+export function estimateBitrate(w, h, fps, quality) {
+  const bpp = { low: 0.05, medium: 0.065, high: 0.08, max: 0.18 }[quality] || 0.08;
+  return w * h * fps * bpp;
+}
+export function quantizerFor(quality) { return typeof quality === 'number' ? quality : (QP[quality] || QP.high); }
+
 
 /** Debit conseille (bits/s) selon resolution, cadence et codec. */
 export function suggestBitrate(w, h, fps, codec, quality = 'high') {
@@ -295,7 +318,15 @@ class Sink {
   flush(force) {
     if (!this.session || this.aborted || !this.parts.length) return;
     if (!force && this.bytes < FLUSH_BYTES) return;
-    const body = new Blob(this.parts);
+    // Octets bruts plutot qu'un Blob : le stockage des Blob du navigateur a sa
+    // propre limite, vite atteinte quand l'export garde ses tranches en memoire
+    // (ERR_BLOB_OUT_OF_MEMORY, « Failed to fetch »).
+    const body = new Uint8Array(this.bytes);
+    let o = 0;
+    for (const p of this.parts) {
+      const u = p instanceof Uint8Array ? p : new Uint8Array(p);
+      body.set(u, o); o += u.byteLength;
+    }
     this.parts = [];
     this.bytes = 0;
     this.pending++;
@@ -469,10 +500,14 @@ export class Exporter {
 
     // remise en ordre : les tranches sont ecrites l'une apres l'autre
     let videoCount = 0, audioIdx = 0;
-    for (const d of done) {
+    for (let si = 0; si < done.length; si++) {
+      const d = done[si];
       if (!d) throw new Error('segment manquant');
-      for (const c of d.chunks) {
-        sink.push(0, new Uint8Array(c.data), 1000, c.key);
+      done[si] = null;                  // la tranche ecrite peut quitter la memoire
+      for (let ci = 0; ci < d.chunks.length; ci++) {
+        const c = d.chunks[ci];
+        d.chunks[ci] = null;
+        sink.push(0, c.data, 1000, c.key);
         videoCount++;
         if (audio) {
           const tv = videoCount / o.fps;
@@ -481,12 +516,19 @@ export class Exporter {
             audioIdx++;
           }
         }
+        // Envoi par paquets de quelques Mo : une tranche entiere d'un export 4K
+        // depasse vite la taille qu'accepte le serveur en une requete.
+        if (sink.bytes >= FLUSH_BYTES) {
+          sink.flush(false);
+          await sink.backpressure();
+          if (this.cancelled) throw new Error('annule');
+        }
       }
       sink.flush(false);
       await sink.backpressure();
       if (this.cancelled) throw new Error('annule');
     }
-    if (audio) while (audioIdx < audio.frames.length) { sink.push(1, audio.frames[audioIdx].data, 1024, true); audioIdx++; }
+    if (audio) while (audioIdx < audio.frames.length) { sink.push(1, audio.frames[audioIdx].data, 1024, true); audioIdx++; sink.flush(false); }
 
     if (videoCount !== total) {
       throw new Error(`export incomplet : ${videoCount} images ecrites sur ${total}.`
@@ -785,7 +827,7 @@ export class Exporter {
           duration: Math.round(1e6 / o.fps),
         });
         const opt = { keyFrame: n % o.gop === 0 };
-        if (resolved.quantizer != null) opt.avc = { quantizer: resolved.quantizer };
+        Object.assign(opt, quantizerOpt(resolved.config.codec, resolved.quantizer));
         encoder.encode(vf, opt);
         vf.close();
         spent.encode += performance.now() - tEnc0;
@@ -876,7 +918,7 @@ export class Exporter {
         });
       }
       while (pending.length) { const p = pending.shift(); sink.push(0, p.data, 1000, p.key); }
-      if (audio) while (audioIdx < audio.frames.length) { sink.push(1, audio.frames[audioIdx].data, 1024, true); audioIdx++; }
+      if (audio) while (audioIdx < audio.frames.length) { sink.push(1, audio.frames[audioIdx].data, 1024, true); audioIdx++; sink.flush(false); }
 
       if (ahead) { try { release((await ahead).sources); } catch (_) {} ahead = null; this._ahead = null; }
       clearInterval(watchdog); this._watchdog = null;

@@ -92,14 +92,21 @@ function sendText(res, code, txt) {
 
 function readBody(req, limit = 256 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
-    const chunks = [];
+    let chunks = [];
     let total = 0;
+    let trop = false;
     req.on('data', (c) => {
       total += c.length;
-      if (total > limit) { reject(new Error('corps trop volumineux')); req.destroy(); return; }
+      if (trop) return;                       // on vide le reste sans le garder
+      if (total > limit) { trop = true; chunks = []; return; }
       chunks.push(c);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks)));
+    // On lit la requete jusqu'au bout meme trop grosse, pour pouvoir REPONDRE :
+    // couper la connexion laissait le navigateur attendre indefiniment.
+    req.on('end', () => {
+      if (trop) reject(new Error(`corps trop volumineux (${Math.round(total / 1048576)} Mo, maximum ${Math.round(limit / 1048576)} Mo)`));
+      else resolve(Buffer.concat(chunks));
+    });
     req.on('error', reject);
   });
 }

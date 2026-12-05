@@ -288,7 +288,10 @@ function parseStbl(stbl, trak) {
         // l'offset de la version 0 fait manquer `esds` : le codec reste inconnu,
         // la piste audio est ignoree, et l'export sort muet.
         const extras = body.subarray(audioExtrasOffset(sver));
-        const esdsBox = findBox(extras, 'esds');
+        // En version 1, QuickTime range `esds` DANS une boite `wave`
+        // (wave > frma, mp4a, esds) : c'est le cas des .MOV d'iPhone.
+        const wave = findBox(extras, 'wave');
+        const esdsBox = findBox(extras, 'esds') || (wave && findBox(wave, 'esds'));
         const dOps = findBox(extras, 'dOps');
         if (esdsBox) {
           const { objType, asc } = parseEsds(esdsBox);

@@ -192,3 +192,17 @@ export function whenDrained(codec, max, signal) {
     tick();
   });
 }
+
+/**
+ * Options d'encodage d'une image en qualite constante. WebCodecs range le
+ * quantificateur sous la cle du codec : le passer sous `avc` a un encodeur HEVC
+ * ou AV1 ne fait rien, et l'encodeur retombe sur sa qualite par defaut — tous
+ * les reglages de qualite donnaient alors le meme fichier.
+ */
+export function quantizerOpt(codecString, qp) {
+  if (qp == null) return null;
+  const c = String(codecString || '');
+  if (c.startsWith('hvc') || c.startsWith('hev')) return { hevc: { quantizer: qp } };
+  if (c.startsWith('av01')) return { av1: { quantizer: qp } };
+  return { avc: { quantizer: qp } };
+}
