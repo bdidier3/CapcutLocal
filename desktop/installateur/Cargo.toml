@@ -1,0 +1,13 @@
+[package]
+name = "cutlocal-setup"
+version = "2.0.0"
+description = "Installation de CutLocal"
+edition = "2024"
+
+[dependencies]
+miniz_oxide = "0.8"
+rfd = "0.18.0"
+
+[build-dependencies]
+miniz_oxide = "0.8"
+winresource = "0.1.34"

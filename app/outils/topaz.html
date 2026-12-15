@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Topaz</title>
+<link rel="stylesheet" href="outils.css">
+<style>
+  .cmp{position:relative;width:100%;height:100%;border-radius:var(--r);overflow:hidden;cursor:ew-resize;user-select:none;background:#000}
+  .cmp img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+  .cmp .avant{clip-path:inset(0 50% 0 0)}
+  .cmp .trait{position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#fff;pointer-events:none}
+  .cmp .trait::after{content:"";position:absolute;top:50%;left:50%;width:26px;height:26px;transform:translate(-50%,-50%);border-radius:50%;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.5)}
+  .cmp .tag{position:absolute;top:10px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:600;background:rgba(0,0,0,.6);pointer-events:none}
+  .cmp .tag.g{left:10px} .cmp .tag.d{right:10px}
+  .scene{flex:1;min-height:0;padding:0 16px 16px;display:flex;flex-direction:column;gap:12px}
+  .grand-pct{font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+  .etape{display:flex;align-items:center;gap:8px;color:var(--muted)}
+  .etape .pastille{background:var(--accent);animation:p 1s infinite}
+  @keyframes p{50%{opacity:.3}}
+  #manuel.verrou{opacity:.45;pointer-events:none}
+  .fichier{font-weight:600;word-break:break-all}
+  .plan{color:var(--muted);font-size:12.5px}
+  .plan b{color:var(--text)}
+  /* depot d'une video n'importe ou sur la page */
+  .depot{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;
+    background:rgba(12,12,14,.78);pointer-events:none}
+  body.survol .depot{display:flex}
+  .depot div{border:2px dashed var(--accent);border-radius:var(--r-lg);padding:38px 56px;background:var(--accent-soft);
+    font-size:15px;font-weight:600;text-align:center}
+  .depot small{display:block;color:var(--muted);font-weight:400;font-size:12.5px;margin-top:6px}
+  .vide .zone{border:1.5px dashed var(--line-3);border-radius:var(--r-lg);padding:26px 40px;display:flex;flex-direction:column;align-items:center;gap:10px;cursor:pointer;transition:.15s}
+  .vide .zone:hover{border-color:var(--accent);color:var(--text)}
+</style>
+</head>
+<body>
+<div class="depot"><div>Deposez la video ici<small>Elle sera amelioree puis enregistree sur le Bureau</small></div></div>
+<div class="page">
+  <div class="col">
+    <section class="panneau">
+      <div class="p-tete"><h2>Video source</h2></div>
+      <div class="p-corps">
+        <button class="btn plein" id="choisir"><svg class="i" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Choisir une video</button>
+        <div id="meta" class="hidden">
+          <div class="fichier" id="nom"></div>
+          <div class="puces" id="puces" style="margin-top:8px"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panneau grand">
+      <div class="p-tete"><h2>Reglages</h2>
+        <div class="fin"><span class="tiny muted">Automatique</span><label class="inter"><input type="checkbox" id="auto" checked><span></span></label></div>
+      </div>
+      <div class="p-corps defile">
+        <div id="manuel" class="verrou">
+          <div class="ligne"><span class="lbl">Modele IA</span><div class="ctl"><select id="modele">
+            <option value="auto">Auto</option><option value="quality">Qualite max (x4plus)</option>
+            <option value="fast">Rapide (animevideo v3)</option><option value="none">Aucun (nettoyage seul)</option></select></div></div>
+          <div class="ligne"><span class="lbl">Resolution</span><div class="ctl"><select id="res">
+            <option value="auto">Auto</option><option value="x2">2&times; la source</option><option value="x4">4&times; la source</option>
+            <option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">2160p (4K)</option><option value="same">Identique</option></select></div></div>
+          <div class="ligne"><span class="lbl">Images / s</span><div class="ctl"><select id="fps">
+            <option value="0" id="fpsSrc">Source</option><option value="30">30</option><option value="48">48</option><option value="60">60</option>
+            <option value="90">90</option><option value="120">120</option><option value="144">144</option><option value="240">240</option></select></div></div>
+          <div class="ligne"><span class="lbl">Nettete</span><div class="ctl"><input type="range" id="net" min="0" max="100" value="30"><span class="val" id="netV">30</span></div></div>
+          <div class="ligne"><span class="lbl">Anti-bruit</span><div class="ctl"><input type="range" id="bruit" min="0" max="100" value="0"><span class="val" id="bruitV">0</span></div></div>
+          <div class="ligne"><span class="lbl">Encodeur</span><div class="ctl"><select id="enc">
+            <option value="h264_nvenc">H.264 (NVENC) — compatible</option><option value="hevc_nvenc">H.265 (NVENC) — plus leger</option></select></div></div>
+          <div class="ligne"><span class="lbl">Qualite (cq)</span><div class="ctl"><input type="range" id="q" min="12" max="30" value="18"><span class="val" id="qV">18</span></div></div>
+        </div>
+        <div class="sep"></div>
+        <div class="plan" id="plan">Choisissez une video pour voir le resultat attendu.</div>
+      </div>
+      <div class="p-corps" style="padding-top:0">
+        <button class="btn primary large plein" id="go" disabled>Ameliorer la video</button>
+      </div>
+    </section>
+  </div>
+
+  <section class="panneau grand">
+    <div class="p-tete"><h2>Topaz</h2><span class="sous">Super-resolution et fluidite par IA, sur la carte graphique</span>
+    </div>
+    <div class="scene" id="scene">
+      <div class="vide" id="attente">
+        <div class="zone" id="zone">
+          <div class="rond"><svg class="i" viewBox="0 0 24 24"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg></div>
+          <b>Glissez une video ici</b>
+          <span>ou cliquez pour la choisir</span>
+        </div>
+        <span>Real-ESRGAN agrandit et nettoie l'image, RIFE ajoute des images pour une video fluide a 60 i/s.</span>
+        <span class="tiny faint" id="sortie"></span>
+      </div>
+
+      <div id="prog" class="hidden" style="display:flex;flex-direction:column;gap:12px;margin:auto 0;width:100%">
+        <div style="display:flex;align-items:flex-end;justify-content:space-between">
+          <div class="etape"><span class="pastille"></span><span id="etape">Demarrage...</span></div>
+          <div class="grand-pct" id="pct">0%</div>
+        </div>
+        <div class="barre"><i id="barre"></i></div>
+        <div class="chiffres">
+          <div class="chiffre"><div class="k">Ecoule</div><div class="v" id="ecoule">0:00</div></div>
+          <div class="chiffre"><div class="k">Restant</div><div class="v" id="restant">—</div></div>
+          <div class="chiffre"><div class="k">Images</div><div class="v" id="images">0</div></div>
+          <div class="chiffre"><div class="k">Vitesse</div><div class="v" id="vitesse">—</div></div>
+        </div>
+        <button class="btn danger" id="annuler" style="align-self:flex-start">Annuler</button>
+      </div>
+
+      <div id="resultat" class="hidden" style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0"></div>
+    </div>
+  </section>
+</div>
+
+<script type="module">
+import { $, TK, api, poster, duree, taille, echapper, ouvrir, reveler } from './commun.js';
+let META = null, AUTO = null, minuteur = null;
+
+for (const id of ['net', 'bruit', 'q']) $('#' + id).oninput = () => { $('#' + id + 'V').textContent = $('#' + id).value; plan(); };
+for (const id of ['modele', 'res', 'enc', 'fps']) $('#' + id).onchange = plan;
+$('#auto').onchange = () => { $('#manuel').classList.toggle('verrou', $('#auto').checked); if ($('#auto').checked) appliquerAuto(); plan(); };
+
+api('/api/topaz/info').then((i) => {
+  $('#sortie').textContent = 'Le resultat est enregistre sur le Bureau';
+  if (!i.outils) $('#sortie').textContent += ' — outils IA introuvables, seul le nettoyage est possible';
+}).catch(() => {});
+
+$('#choisir').onclick = async () => {
+  const b = $('#choisir'); b.disabled = true;
+  try {
+    const r = await poster('/api/topaz/choisir');
+    if (!r.ok) { if (!r.cancelled) erreur(r.error); return; }
+    charger(r);
+  } catch (e) { erreur(e.message); } finally { b.disabled = false; }
+};
+$('#zone').onclick = () => $('#choisir').click();
+
+// ------------------------------------------------ glisser-deposer une video
+// Le moteur web ne donne pas le chemin d'un fichier depose : on demande a
+// l'application (WebView2) de nous le donner. A defaut, on le retrouve sur le
+// disque par son nom et sa taille.
+const VIDEO = /\.(mp4|mov|m4v|mkv|avi|webm|wmv|mts|m2ts|3gp|flv|ts)$/i;
+let profondeur = 0;
+const aDesFichiers = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', (e) => { if (!aDesFichiers(e)) return; e.preventDefault(); profondeur++; document.body.classList.add('survol'); });
+addEventListener('dragover', (e) => { if (!aDesFichiers(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+addEventListener('dragleave', () => { if (--profondeur <= 0) { profondeur = 0; document.body.classList.remove('survol'); } });
+addEventListener('drop', async (e) => {
+  if (!aDesFichiers(e)) return;
+  e.preventDefault();
+  profondeur = 0; document.body.classList.remove('survol');
+  const f = [...e.dataTransfer.files].find((x) => VIDEO.test(x.name) || (x.type || '').startsWith('video/'));
+  if (!f) { erreur('Deposez un fichier video (mp4, mov, mkv...)', 'warn'); return; }
+  if ($('#go').disabled && META && $('#prog').offsetParent) return;   // traitement en cours
+  $('#choisir').disabled = true;
+  try {
+    const chemin = await cheminDe(f);
+    if (!chemin) { erreur('Impossible de retrouver « ' + f.name + ' » sur le disque : utilisez « Choisir une video ».'); return; }
+    const r = await poster('/api/topaz/analyser', null, { p: chemin });
+    if (!r.ok) { erreur(r.error); return; }
+    vue('attente'); charger(r);
+  } catch (x) { erreur(x.message); } finally { $('#choisir').disabled = false; }
+});
+
+async function cheminDe(f) {
+  const wv = (() => { try { return (parent.chrome || window.chrome)?.webview; } catch { return null; } })();
+  if (wv && wv.postMessageWithAdditionalObjects) {
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    try {
+      wv.postMessageWithAdditionalObjects('cutlocal-chemins:' + id, [f]);
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 60));
+        const r = await api('/api/chemins', { params: { id } });
+        if (r.pret) { if (r.chemins[0]) return r.chemins[0]; break; }
+      }
+    } catch {}
+  }
+  // secours : recherche sur le disque (nom + taille)
+  const r = await poster('/api/localiser', { fichiers: [{ name: f.name, size: f.size }], dossiers: [] });
+  return (r.trouves || {})[f.name + '|' + f.size] || null;
+}
+
+function charger(r) {
+  META = r.meta; AUTO = r.auto;
+  $('#nom').textContent = META.name;
+  $('#puces').innerHTML = [
+    `<b>${META.width}×${META.height}</b>`, `<b>${META.fps}</b> i/s`, `<b>${duree(META.duration)}</b>`,
+    `<b>${META.frames}</b> images`, `${echapper(META.vcodec)} · <b>${taille(META.size)}</b>`, META.has_audio ? 'avec son' : 'muet',
+  ].map((x) => `<span class="puce">${x}</span>`).join('');
+  $('#meta').classList.remove('hidden');
+  const rec = recommande();
+  $('#fpsSrc').textContent = 'Source (' + META.fps + ')';
+  ajouterFps(rec);
+  appliquerAuto();
+  $('#go').disabled = false;
+  plan();
+}
+const recommande = () => Math.max(60, Math.round(META.fps || 30));
+function ajouterFps(v) {
+  const s = $('#fps');
+  if (v > 0 && ![...s.options].some((o) => +o.value === v)) s.add(new Option(String(v), String(v)));
+}
+function appliquerAuto() {
+  if (!AUTO) return;
+  $('#modele').value = AUTO.model === 'realesrgan-x4plus' ? 'quality' : AUTO.model === 'realesr-animevideov3' ? 'fast' : AUTO.model ? 'auto' : 'none';
+  $('#res').value = 'auto';
+  ajouterFps(Math.round(AUTO.target_fps)); $('#fps').value = String(Math.round(AUTO.target_fps));
+  for (const [id, v] of [['net', AUTO.sharpen], ['bruit', AUTO.denoise], ['q', AUTO.quality]]) { $('#' + id).value = v; $('#' + id + 'V').textContent = v; }
+  $('#enc').value = AUTO.encoder;
+}
+function reglages() {
+  if (!META) return null;
+  if ($('#auto').checked) return AUTO;
+  const m = $('#modele').value;
+  let model, natif;
+  if (m === 'quality') { model = 'realesrgan-x4plus'; natif = 4; }
+  else if (m === 'fast') { model = 'realesr-animevideov3'; natif = 2; }
+  else if (m === 'none') { model = null; natif = 1; }
+  else { model = AUTO.model; natif = AUTO.native_scale; }
+  const r = $('#res').value, h = META.height;
+  const cible = r === 'auto' ? (model ? Math.min(h * natif, 2160) : h) : r === 'x2' ? h * 2 : r === 'x4' ? h * 4 : r === 'same' ? h : parseInt(r, 10);
+  return { auto: false, model, native_scale: natif, target_height: cible, target_fps: +$('#fps').value,
+    sharpen: +$('#net').value, denoise: +$('#bruit').value, encoder: $('#enc').value, quality: +$('#q').value };
+}
+function plan() {
+  const s = reglages();
+  if (!s) return;
+  const ratio = s.target_height / META.height;
+  const w = Math.round(META.width * ratio / 2) * 2, h = Math.round(s.target_height / 2) * 2;
+  const ia = s.model === 'realesrgan-x4plus' ? 'Real-ESRGAN x4plus' : s.model === 'realesr-animevideov3' ? 'animevideo v3' : 'sans IA';
+  const fluide = s.target_fps > META.fps + 0.5;
+  $('#plan').innerHTML = `Resultat : <b>${w}×${h}</b> · <b>${fluide ? Math.round(s.target_fps) : META.fps} i/s</b>${fluide ? ' (fluide)' : ''} · ${ia}`;
+}
+
+$('#go').onclick = async () => {
+  const s = reglages(); if (!s) return;
+  $('#go').disabled = true; $('#choisir').disabled = true;
+  vue('prog'); maj({ percent: 0, stage: 'Demarrage...' });
+  try {
+    const r = await poster('/api/topaz/start', { path: META.path, settings: s });
+    if (!r.ok) { erreur(r.error); return; }
+    suivre();
+  } catch (e) { erreur(e.message); }
+};
+$('#annuler').onclick = () => { $('#annuler').textContent = 'Annulation...'; poster('/api/topaz/cancel'); };
+
+function vue(nom) {
+  $('#attente').classList.toggle('hidden', nom !== 'attente');
+  $('#prog').classList.toggle('hidden', nom !== 'prog');
+  $('#resultat').classList.toggle('hidden', nom !== 'resultat');
+}
+function suivre() {
+  clearInterval(minuteur);
+  minuteur = setInterval(async () => {
+    let st; try { st = await api('/api/topaz/status'); } catch { return; }
+    if (st.progress) maj(st.progress);
+    if (st.status === 'done') { clearInterval(minuteur); fini(st.result); }
+    else if (st.status === 'error') { clearInterval(minuteur); erreur(st.error); }
+    else if (st.status === 'cancelled') { clearInterval(minuteur); erreur('Traitement annule', 'warn'); }
+  }, 500);
+}
+function maj(p) {
+  const pct = Math.min(100, p.percent || 0);
+  $('#barre').style.width = pct + '%';
+  $('#pct').textContent = pct.toFixed(0) + '%';
+  $('#etape').textContent = p.stage || '...';
+  $('#ecoule').textContent = duree(p.elapsed);
+  $('#restant').textContent = p.eta > 0 ? duree(p.eta) : '—';
+  if (p.frame != null && p.frames_total) $('#images').textContent = p.frame + ' / ' + p.frames_total;
+  $('#vitesse').textContent = p.fps_proc ? p.fps_proc + ' i/s' : '—';
+}
+function fini(r) {
+  vue('resultat'); reinit();
+  const t = r.preview_token || Date.now();
+  const tk = encodeURIComponent(TK);
+  $('#resultat').innerHTML = `
+    <div class="note ok">Termine en ${duree(r.elapsed)} · ${r.out_w}×${r.out_h} · ${r.out_fps} i/s${r.interpolated ? ' (fluide)' : ''} · ${taille(r.output_size)} · ${r.hardware ? 'NVENC' : echapper(r.encoder_used)}</div>
+    ${r.preview ? `<div class="cmp" id="cmp" style="flex:1;min-height:200px">
+      <img src="/api/topaz/apercu?q=apres&t=${t}&tk=${tk}"><img class="avant" id="avant" src="/api/topaz/apercu?q=avant&t=${t}&tk=${tk}">
+      <div class="trait" id="trait"></div><span class="tag g">Avant</span><span class="tag d">Apres</span></div>` : ''}
+    <div style="display:flex;gap:8px;align-items:center">
+      <button class="btn primary" id="lire">Lire la video</button>
+      <button class="btn" id="montrer">Afficher dans le dossier</button>
+      <span class="tiny faint" style="margin-left:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${echapper(r.output)}</span>
+    </div>`;
+  $('#lire').onclick = () => ouvrir(r.output);
+  $('#montrer').onclick = () => reveler(r.output);
+  const c = $('#cmp');
+  if (c) c.onmousemove = (e) => {
+    const b = c.getBoundingClientRect(), p = Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * 100;
+    $('#avant').style.clipPath = `inset(0 ${100 - p}% 0 0)`; $('#trait').style.left = p + '%';
+  };
+}
+function erreur(m, cls = 'err') {
+  vue('resultat'); reinit();
+  $('#resultat').innerHTML = `<div class="note ${cls}">${echapper(m || 'Erreur inconnue')}</div>`;
+}
+function reinit() {
+  $('#go').disabled = !META; $('#choisir').disabled = false; $('#annuler').textContent = 'Annuler';
+}
+
+// un traitement lance avant un rechargement continue : on le reprend
+api('/api/topaz/status').then((st) => { if (st.status === 'running') { vue('prog'); $('#go').disabled = true; suivre(); } }).catch(() => {});
+</script>
+</body>
+</html>

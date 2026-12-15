@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>TikTok</title>
+<link rel="stylesheet" href="outils.css">
+<style>
+  .barre-url{display:flex;gap:8px;padding:0 16px 14px}
+  .barre-url input{flex:1;padding:10px 12px;font-size:13.5px}
+  .barre-url select{width:190px}
+  .element .barre{margin-top:2px}
+  .etat-fini{color:var(--ok)} .etat-erreur{color:var(--bad)}
+</style>
+</head>
+<body>
+<div class="page une">
+  <section class="panneau grand">
+    <div class="p-tete"><h2>Telechargeur</h2><span class="sous">TikTok, YouTube, Instagram, Facebook, X — sans filigrane, en meilleure qualite</span>
+      <div class="fin">
+        <span class="tiny faint" id="version"></span>
+        <button class="btn ghost" id="maj" title="Les sites changent souvent : une version recente de yt-dlp evite les erreurs">Mettre a jour yt-dlp</button>
+        <button class="btn ghost" id="effacer">Effacer la liste</button>
+      </div>
+    </div>
+    <form class="barre-url" id="form">
+      <input type="url" id="url" placeholder="Collez un lien (Ctrl+V) puis Entree" autocomplete="off" required>
+      <select id="qualite">
+        <option value="auto">Meilleure qualite</option>
+        <option value="4k">4K (2160p max)</option>
+        <option value="2k">2K (1440p max)</option>
+        <option value="fhd">Full HD (1080p max)</option>
+        <option value="hd">HD (720p max)</option>
+        <option value="medium">480p</option>
+        <option value="mobile">Leger (360p)</option>
+      </select>
+      <button class="btn primary large" type="submit" id="go">Telecharger</button>
+    </form>
+    <div class="p-corps defile">
+      <div id="msg" class="hidden"></div>
+      <div class="liste" id="liste"></div>
+      <div class="vide" id="vide">
+        <div class="rond"><svg class="i" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4"/><path d="M5 19h14"/></svg></div>
+        <b>Aucun telechargement</b>
+        <span>Les videos sont enregistrees sur le Bureau, au format MP4.</span>
+      </div>
+    </div>
+  </section>
+</div>
+<script type="module">
+import { $, api, poster, taille, echapper, ouvrir, reveler } from './commun.js';
+let minuteur = null;
+
+$('#form').onsubmit = async (e) => {
+  e.preventDefault();
+  const url = $('#url').value.trim(); if (!url) return;
+  $('#go').disabled = true;
+  try {
+    const r = await poster('/api/tiktok/start', { url, qualite: $('#qualite').value });
+    if (!r.ok) message(r.error, 'err'); else { message(''); $('#url').value = ''; }
+    rafraichir();
+  } catch (e) { message(e.message, 'err'); }
+  finally { $('#go').disabled = false; $('#url').focus(); }
+};
+// coller un lien le lance directement
+$('#url').addEventListener('paste', () => setTimeout(() => {
+  if (/^https?:\/\//.test($('#url').value.trim())) $('#form').requestSubmit();
+}, 0));
+$('#effacer').onclick = async () => { await poster('/api/tiktok/effacer'); rafraichir(); };
+$('#maj').onclick = async () => {
+  const b = $('#maj'); b.disabled = true; b.textContent = 'Mise a jour...';
+  try {
+    const r = await poster('/api/tiktok/maj');
+    message(r.ok ? 'yt-dlp est a jour (' + (r.version || '?') + ')' : 'Mise a jour impossible : ' + r.error, r.ok ? 'ok' : 'err');
+  } catch (e) { message(e.message, 'err'); }
+  b.disabled = false; b.textContent = 'Mettre a jour yt-dlp'; rafraichir();
+};
+
+function message(t, cls = 'info') {
+  const m = $('#msg');
+  m.className = t ? 'note ' + cls : 'hidden';
+  m.textContent = t;
+}
+
+async function rafraichir() {
+  let d; try { d = await api('/api/tiktok/liste'); } catch { return; }
+  $('#version').textContent = d.ytdlp ? 'yt-dlp ' + d.ytdlp : 'yt-dlp introuvable';
+  $('#vide').classList.toggle('hidden', d.taches.length > 0);
+  const l = $('#liste');
+  l.innerHTML = d.taches.map((t) => {
+    const nom = t.titre || t.url;
+    let meta, act = '';
+    if (t.etat === 'cours') {
+      meta = `${t.pourcent.toFixed(0)} %${t.vitesse ? ' · ' + echapper(t.vitesse) : ''}${t.restant ? ' · reste ' + echapper(t.restant) : ''}`;
+      act = `<button class="btn ghost" data-a="annuler" data-id="${t.id}">Annuler</button>`;
+    } else if (t.etat === 'fini') {
+      meta = `<span class="etat-fini">Termine</span> · ${taille(t.taille)} · ${echapper(t.fichier.split(/[\\/]/).pop())}`;
+      act = `<button class="btn" data-a="lire" data-f="${echapper(t.fichier)}">Lire</button><button class="btn ghost" data-a="montrer" data-f="${echapper(t.fichier)}">Afficher</button>`;
+    } else if (t.etat === 'annule') {
+      meta = 'Annule';
+    } else {
+      meta = `<span class="etat-erreur">${echapper(t.erreur || 'Echec')}</span>`;
+    }
+    return `<div class="element"><div class="txt"><div class="titre" title="${echapper(t.url)}">${echapper(nom)}</div>
+      ${t.etat === 'cours' ? `<div class="barre"><i style="width:${t.pourcent}%"></i></div>` : ''}
+      <div class="meta">${meta}</div></div><div class="act">${act}</div></div>`;
+  }).join('');
+  const actif = d.taches.some((t) => t.etat === 'cours');
+  clearTimeout(minuteur);
+  minuteur = setTimeout(rafraichir, actif ? 500 : 4000);
+}
+$('#liste').onclick = (e) => {
+  const b = e.target.closest('button[data-a]'); if (!b) return;
+  if (b.dataset.a === 'annuler') poster('/api/tiktok/cancel', null, { id: b.dataset.id }).then(rafraichir);
+  if (b.dataset.a === 'lire') ouvrir(b.dataset.f);
+  if (b.dataset.a === 'montrer') reveler(b.dataset.f);
+};
+rafraichir();
+$('#url').focus();
+</script>
+</body>
+</html>

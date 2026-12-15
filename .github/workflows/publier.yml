@@ -1,0 +1,66 @@
+# A chaque push sur main qui touche l'application : construit CutLocal.exe et
+# le publie en « Release ». Sur chaque PC, le bouton « Mettre a jour » de
+# CutLocal le propose et l'installe (desktop/src/maj.rs).
+#
+# Version publiee : MAJEUR.MINEUR de desktop/Cargo.toml + numero de la
+# publication (2.0.1, 2.0.2...). Pour passer a 2.1.x, changer Cargo.toml.
+name: Publier CutLocal
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'desktop/src/**'
+      - 'desktop/build.rs'
+      - 'desktop/ico.rs'
+      - 'desktop/Cargo.toml'
+      - 'desktop/Cargo.lock'
+      - '.github/workflows/publier.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publier
+  cancel-in-progress: false
+
+jobs:
+  publier:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Numero de version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path desktop/Cargo.toml -Pattern '^version\s*=\s*"(\d+)\.(\d+)' | Select-Object -First 1).Matches[0]
+          $version = "$($v.Groups[1].Value).$($v.Groups[2].Value).$env:GITHUB_RUN_NUMBER"
+          "CUTLOCAL_VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "Version : $version"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+
+      - name: Construire
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          cargo build --release --locked -p cutlocal
+          if ($LASTEXITCODE) { exit 1 }
+          $annonce = (& .\target\release\cutlocal.exe --version | Out-String).Trim()
+          if ($annonce -ne $env:CUTLOCAL_VERSION) { throw "l'exe annonce « $annonce » au lieu de $env:CUTLOCAL_VERSION" }
+          Copy-Item target\release\cutlocal.exe ..\CutLocal.exe
+
+      - name: Publier
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $notes = if ($env:MESSAGE) { ($env:MESSAGE -split "`n" | Where-Object { $_ -notmatch '^Co-Authored-By:' }) -join "`n" } else { 'Ameliorations et corrections.' }
+          Set-Content -Encoding utf8 notes.txt $notes.Trim()
+          gh release create "v$env:CUTLOCAL_VERSION" CutLocal.exe --title "CutLocal $env:CUTLOCAL_VERSION" --notes-file notes.txt

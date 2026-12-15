@@ -16,6 +16,8 @@ import { invalidateText } from './compose.js';
 import { idbSave, idbGet, idbList, idbViderCopies, idbPoignee } from './idb.js';
 import { detecterTemps } from './beats.js';
 import { Home } from './home.js';
+import { initOnglets } from './onglets.js';
+import { initMaj } from './maj.js';
 import { Prechauffe } from './prechauffe.js';
 import { FichierDistant } from './fichierdistant.js';
 import { reverseClip, freezeFrame, trimBefore, trimAfter } from './tools.js';
@@ -1827,6 +1829,7 @@ $('#btnAddSel').onclick = () => {
 // ----------------------------------------------------------------- raccourcis
 
 window.addEventListener('keydown', (e) => {
+  if (document.body.classList.contains('en-outil')) return;   // un outil est affiche
   const tag = (e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable) {
     if (e.key === 'Escape') e.target.blur();
@@ -1894,6 +1897,7 @@ window.addEventListener('dragover', (e) => {
 });
 window.addEventListener('drop', async (e) => {
   if (!e.dataTransfer) return;
+  if (document.body.classList.contains('en-outil')) { e.preventDefault(); return; }   // pas dans le montage
   if ($('#timeline').contains(e.target)) return;   // gere par la timeline
   e.preventDefault();
   const dz = $('#dropzone');
@@ -2777,7 +2781,11 @@ const home = new Home({
 });
 
 $('#btnSave').onclick = () => saveProject(false);
+const onglets = initOnglets({ home, pause: () => player.pause() });
+initMaj();
+
 $('#btnHome').onclick = () => {
+  onglets.ouvrir('montage');
   // Le menu s'ouvre TOUT DE SUITE ; l'enregistrement du projet en cours se fait
   // derriere. Attendre la sauvegarde — vignette comprise — avant d'afficher
   // donnait l'impression que le bouton ne repondait pas.
@@ -2794,7 +2802,8 @@ initBinMarquee($('#binAudio'));
   refreshMuteBtn(); syncZoomSlider(); renderClipChips();
   const list = await idbList().catch(() => []);
   if (list.length) {
-    home.show(true);                        // page d'accueil, comme CapCut
+    if (onglets.actif !== 'montage') onglets.retenirAccueil(true);
+    else home.show(true);                   // page d'accueil, comme CapCut
   } else {
     projectId = 'p' + Math.random().toString(36).slice(2, 10);
     store.project.name = nextProjectName();

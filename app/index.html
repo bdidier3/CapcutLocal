@@ -95,6 +95,13 @@
 <header class="topbar">
   <div class="tb-side">
     <button id="btnHome" class="pill" title="Mes projets"><svg class="i sm"><use href="#i-folder"/></svg>Projets</button>
+    <nav class="onglets" id="onglets" aria-label="Outils">
+      <button data-onglet="montage" class="on" title="Montage video">Montage</button>
+      <button data-onglet="topaz" title="Topaz : amelioration video par IA">Topaz</button>
+      <button data-onglet="ytb" title="AUTO YTB : publication YouTube et Facebook">AUTO YTB</button>
+      <button data-onglet="tiktok" title="Telecharger une video TikTok, YouTube, Instagram">TikTok</button>
+      <button data-onglet="vlc" title="Envoyer des videos sur l'iPhone (VLC)">VLC</button>
+    </nav>
   </div>
   <div class="tb-center">
     <input id="projName" class="projname" value="Projet sans titre" spellcheck="false" aria-label="Nom du projet">
@@ -103,11 +110,14 @@
     <span id="stats" class="stat hidden"></span>
   </div>
   <div class="tb-side right">
+    <button id="btnMaj" class="maj hidden" title="Installer la derniere version de CutLocal (vos projets sont conserves)"><span class="ico">&#xE72C;</span><span id="majTexte">Mettre à jour</span></button>
     <button id="btnStock" class="pill quiet" title="Place occupee sur le disque — liberer"><svg class="i sm"><use href="#i-trash"/></svg><span id="stockChiffre">—</span></button>
     <button id="btnSettings" class="btn icon ghost" title="Reglages du projet"><svg class="i"><use href="#i-settings"/></svg></button>
     <button id="btnExport" class="btn primary" title="Exporter — Ctrl+E"><svg class="i sm"><use href="#i-export"/></svg>Exporter</button>
   </div>
 </header>
+
+<div id="vueOutil" class="vue-outil hidden"></div>
 
 <main class="workspace">
   <!-- ------------------------------------------------------------- panneau gauche -->

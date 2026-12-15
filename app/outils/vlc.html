@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>VLC iPhone</title>
+<link rel="stylesheet" href="outils.css">
+<style>
+  .etat-vlc{display:flex;align-items:center;gap:8px}
+  .envoi-cours{display:flex;flex-direction:column;gap:8px}
+  .depot{border:1.5px dashed var(--line-3);border-radius:var(--r-lg);padding:22px;text-align:center;color:var(--muted);transition:.15s}
+  .depot.survol{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="col">
+    <section class="panneau">
+      <div class="p-tete"><h2>iPhone</h2><div class="fin etat-vlc"><span class="pastille" id="pastille"></span><span class="tiny muted" id="etatTxt">—</span></div></div>
+      <div class="p-corps">
+        <div class="ligne"><span class="lbl">Adresse VLC</span><div class="ctl"><input type="text" id="url" spellcheck="false"></div></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn" id="tester" style="flex:1">Tester</button>
+          <button class="btn" id="rechercher" style="flex:1">Rechercher</button>
+          <button class="btn ghost" id="page" title="Ouvrir la page de VLC dans le navigateur">Page VLC</button>
+        </div>
+        <div class="tiny faint">Sur l'iPhone : VLC, onglet Reseau, « Partage via Wi-Fi ». Meme reseau Wi-Fi que ce PC.</div>
+      </div>
+    </section>
+    <section class="panneau grand">
+      <div class="p-tete"><h2>Envoi automatique</h2><div class="fin"><label class="inter"><input type="checkbox" id="auto"><span></span></label></div></div>
+      <div class="p-corps">
+        <div class="ligne"><span class="lbl">Nom commence par</span><div class="ctl"><input type="text" id="prefixe" spellcheck="false"></div></div>
+        <div class="ligne"><span class="lbl">Dossier</span><div class="ctl"><span class="tiny muted" id="dossier" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl"></span><button class="btn ghost" id="changer">Changer</button></div></div>
+        <div class="tiny faint">Chaque video qui apparait dans ce dossier part sur l'iPhone, une seule fois (celles deja presentes dans VLC sont ignorees).</div>
+        <div id="attente" class="tiny muted"></div>
+      </div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panneau">
+      <div class="p-tete"><h2>Envoyer</h2><span class="sous">Les videos sont copiees telles quelles dans VLC</span>
+        <div class="fin"><button class="btn ghost hidden" id="vider">Vider la file</button><button class="btn primary" id="ajouter">Choisir des videos</button></div></div>
+      <div class="p-corps">
+        <div class="envoi-cours hidden" id="cours">
+          <div style="display:flex;justify-content:space-between;gap:10px"><b id="coursNom" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></b><span class="muted" id="coursPct"></span></div>
+          <div class="barre"><i id="coursBarre"></i></div>
+        </div>
+        <div class="depot" id="depot">Ou glissez des videos ici</div>
+        <div class="liste" id="file"></div>
+      </div>
+    </section>
+    <section class="panneau grand">
+      <div class="p-tete"><h2>Journal</h2></div>
+      <div class="p-corps defile"><div class="journal" id="journal"><span class="faint">Rien pour l'instant.</span></div></div>
+    </section>
+  </div>
+</div>
+<script type="module">
+import { $, api, poster, taille, echapper } from './commun.js';
+let minuteur = null, edition = false;
+
+function afficher(e) {
+  if (!edition) {
+    if (document.activeElement !== $('#url')) $('#url').value = e.url;
+    if (document.activeElement !== $('#prefixe')) $('#prefixe').value = e.prefixe;
+  }
+  $('#auto').checked = e.auto;
+  $('#dossier').textContent = e.dossier;
+  $('#dossier').title = e.dossier;
+  const p = $('#pastille');
+  p.className = 'pastille' + (e.joignable === true ? ' ok' : e.joignable === false ? ' bad' : '');
+  $('#etatTxt').textContent = e.joignable === true ? 'Connecte' : e.joignable === false ? 'Injoignable' : 'Pas encore teste';
+  $('#attente').textContent = e.auto ? (e.attente.length ? e.attente.length + ' video(s) a envoyer' : 'Tout est envoye. En attente de nouvelles videos...') : '';
+  // envoi en cours
+  $('#cours').classList.toggle('hidden', !e.en_cours);
+  if (e.en_cours) {
+    const pct = e.a_envoyer ? (e.envoyes / e.a_envoyer) * 100 : 0;
+    $('#coursNom').textContent = e.en_cours;
+    $('#coursPct').textContent = `${pct.toFixed(0)} % · ${taille(e.envoyes)} / ${taille(e.a_envoyer)}`;
+    $('#coursBarre').style.width = pct + '%';
+  }
+  $('#vider').classList.toggle('hidden', !e.file.length);
+  $('#file').innerHTML = e.file.map((n) => `<div class="element"><div class="txt"><div class="titre">${echapper(n)}</div><div class="meta">En attente</div></div></div>`).join('');
+  $('#journal').innerHTML = e.journal.length
+    ? e.journal.map((l) => `<div class="${l.niveau}"><time>${new Date(l.t).toLocaleTimeString('fr-FR')}</time>${echapper(l.texte)}</div>`).join('')
+    : '<span class="faint">Rien pour l\'instant.</span>';
+}
+async function rafraichir() {
+  try { afficher(await api('/api/vlcauto/etat')); } catch {}
+  clearTimeout(minuteur);
+  minuteur = setTimeout(rafraichir, document.hidden ? 3000 : 700);
+}
+const regler = async (v) => afficher(await poster('/api/vlcauto/regler', v));
+
+$('#url').onchange = () => regler({ url: $('#url').value });
+$('#prefixe').onchange = () => regler({ prefixe: $('#prefixe').value });
+$('#auto').onchange = () => regler({ auto: $('#auto').checked });
+$('#changer').onclick = async () => afficher(await poster('/api/vlcauto/dossier'));
+$('#ajouter').onclick = () => poster('/api/vlcauto/ajouter').then(rafraichir);
+$('#vider').onclick = () => poster('/api/vlcauto/vider').then(rafraichir);
+$('#page').onclick = () => poster('/api/lien', null, { u: $('#url').value });
+$('#tester').onclick = async () => {
+  const b = $('#tester'); b.disabled = true; b.textContent = 'Test...';
+  await regler({ url: $('#url').value });
+  try {
+    const r = await poster('/api/vlcauto/tester');
+    $('#etatTxt').textContent = r.ok ? `Connecte · ${r.fichiers ? r.fichiers.length + ' fichier(s) dans VLC' : ''}` : 'Injoignable : ' + (r.error || '');
+  } finally { b.disabled = false; b.textContent = 'Tester'; }
+};
+$('#rechercher').onclick = async () => {
+  const b = $('#rechercher'); b.disabled = true; b.textContent = 'Recherche...';
+  try {
+    const r = await poster('/api/vlcauto/rechercher');
+    if (r.ok) $('#url').value = r.url; else $('#etatTxt').textContent = r.error;
+  } finally { b.disabled = false; b.textContent = 'Rechercher'; rafraichir(); }
+};
+// glisser-deposer : WebView2 ne donne pas le chemin des fichiers deposes ; on
+// propose alors le selecteur, qui lui le donne.
+const d = $('#depot');
+d.ondragover = (e) => { e.preventDefault(); d.classList.add('survol'); };
+d.ondragleave = () => d.classList.remove('survol');
+d.ondrop = (e) => { e.preventDefault(); d.classList.remove('survol'); $('#ajouter').click(); };
+d.onclick = () => $('#ajouter').click();
+d.style.cursor = 'pointer';
+rafraichir();
+</script>
+</body>
+</html>
