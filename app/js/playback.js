@@ -62,6 +62,11 @@ export class Player extends Emitter {
     this.els = new Map();        // clipId -> {el, clipId, mediaId, lastUse, ready}
     this.decs = new Map();       // clipId -> decodeur exact (apercu a l'arret)
     this.dirty = true;
+    // Pilote graphique reinitialise (Windows) : le contexte WebGL et les
+    // decodeurs materiels meurent ensemble. On repart de decodeurs neufs et on
+    // redessine des que l'apercu est de nouveau utilisable.
+    renderer.onPerdu = () => { this._fermerDecodeurs(); this.dirty = true; };
+    renderer.onRetabli = () => { this._fermerDecodeurs(); this.dirty = true; };
     this.lastTick = 0;
     this.fpsMeter = { frames: 0, t0: 0, value: 0 };
     this._raf = 0;
@@ -232,11 +237,16 @@ export class Player extends Emitter {
 
   disposeClip(clipId) { this._dispose(clipId); }
 
-  disposeAll() {
+  _fermerDecodeurs() {
     for (const d of this.decs.values()) {
-      try { d.dec.close(); } catch (_) {}
+      try { if (d.dec) d.dec.close(); } catch (_) {}
     }
     this.decs.clear();
+    if (this._prepares) this._prepares.clear();
+  }
+
+  disposeAll() {
+    this._fermerDecodeurs();
     for (const id of [...this.els.keys()]) this._dispose(id);
   }
 
@@ -664,9 +674,10 @@ export class Player extends Emitter {
           // Fichier introuvable : il n'arrivera pas. Le dire, plutot qu'un
           // chargement qui tourne sans fin.
           if (!this._lisible(media)) { manquant = true; return; }
+          let d = null;
           try {
             const st = sourceTime(a.clip, a.tLocal);
-            const d = await this._entreeDe(a.clip, media, st);
+            d = await this._entreeDe(a.clip, media, st);
             if (!d) { attente = true; return; }
             const got = await this._frameDe(d, st);
             // On ne garde AUCUNE image en reserve ici : chaque image retenue
@@ -681,7 +692,17 @@ export class Player extends Emitter {
               if (avant && avant.owned && avant.src) { try { avant.src.close(); } catch (_) {} }
               sources.set(a.clip.id, got);
             } else attente = true;
-          } catch (_) { attente = true; }
+          } catch (_) {
+            attente = true;
+            // Decodeur mort (pilote graphique reinitialise, erreur materielle) :
+            // il echouerait a chaque fois. On le retire, le prochain rendu en
+            // ouvre un neuf au lieu d'attendre sans fin.
+            if (d && d.dec && d.dec.fatal) {
+              this.decs.delete(d.id);
+              try { d.dec.close(); } catch (_) {}
+              this.dirty = true;
+            }
+          }
         }));
 
         let frame;

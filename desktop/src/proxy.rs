@@ -49,18 +49,44 @@ fn duree_de(f: &Path) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// Lance la fabrication en tache de fond ; `source` est effacee a la fin.
-pub fn construire(source: PathBuf, cache: PathBuf, cle: String) {
+/// Reserve la fabrication de cette copie, en une seule operation : deux
+/// imports simultanes du meme fichier ne doivent jamais recevoir la source
+/// en meme temps (ils ecriraient dans le meme fichier temporaire et ffmpeg
+/// lirait un melange). None : une fabrication est deja en cours.
+pub fn reserver(cle: &str) -> Option<Reservation> {
+    let mut t = TRAVAUX.lock().unwrap();
+    if let Some(j) = t.get(cle)
+        && j.lock().unwrap().etat == "encours"
     {
-        let t = TRAVAUX.lock().unwrap();
-        if let Some(j) = t.get(&cle)
-            && j.lock().unwrap().etat == "encours"
-        {
-            return;
-        }
+        return None;
     }
     let job = Arc::new(Mutex::new(Travail { etat: "encours".into(), pct: 0.0, err: None }));
-    TRAVAUX.lock().unwrap().insert(cle.clone(), job.clone());
+    t.insert(cle.to_string(), job.clone());
+    Some(Reservation { cle: cle.to_string(), job, lancee: false })
+}
+
+/// Fabrication reservee ; abandonnee (reception ratee), elle libere la place.
+pub struct Reservation {
+    cle: String,
+    job: Arc<Mutex<Travail>>,
+    lancee: bool,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.lancee {
+            let mut t = TRAVAUX.lock().unwrap();
+            if t.get(&self.cle).is_some_and(|j| Arc::ptr_eq(j, &self.job)) {
+                t.remove(&self.cle);
+            }
+        }
+    }
+}
+
+/// Lance la fabrication en tache de fond ; `source` est effacee a la fin.
+pub fn construire(source: PathBuf, cache: PathBuf, mut r: Reservation) {
+    r.lancee = true;
+    let (cle, job) = (r.cle.clone(), r.job.clone());
     std::thread::spawn(move || {
         fabriquer(&source, &cache, &cle, &job);
         // la source temporaire ne sert plus : on insiste si Windows la garde
@@ -169,10 +195,6 @@ pub fn etat(cache: &Path, cle: &str) -> Value {
         return json!({ "etat": "absent", "pct": 0 });
     }
     json!({ "etat": j.etat, "pct": j.pct.round(), "err": j.err })
-}
-
-pub fn est_en_cours(cle: &str) -> bool {
-    TRAVAUX.lock().unwrap().get(cle).map(|j| j.lock().unwrap().etat == "encours").unwrap_or(false)
 }
 
 /// Sources temporaires oubliees par une session precedente.

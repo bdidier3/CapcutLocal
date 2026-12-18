@@ -50,16 +50,68 @@ class Fbo {
 
 export class Renderer {
   constructor(canvas, opts = {}) {
+    this.opts = opts;
+    this.perdu = false;
+    this.onPerdu = null;     // le contexte vient d'etre perdu (pilote graphique reinitialise...)
+    this.onRetabli = null;   // il est de nouveau utilisable : il faut tout redessiner
+    this._brancher(canvas);
+    if (!this.gl) throw new Error('WebGL2 indisponible : mettez a jour votre navigateur ou vos pilotes.');
+    this._creer();
+  }
+
+  /**
+   * Quand le pilote de la carte graphique se reinitialise (Windows le fait
+   * apres un blocage), le contexte WebGL est perdu : sans rien faire, l'apercu
+   * reste blanc avec le visage triste de Chromium. On le reconstruit donc :
+   * au signal « restored », sinon sur un canvas neuf.
+   */
+  _brancher(canvas) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', {
+    this.gl = canvas.getContext('webgl2', {
       alpha: false, antialias: false, depth: false, stencil: false,
       premultipliedAlpha: false,
-      preserveDrawingBuffer: !!opts.preserve,
+      preserveDrawingBuffer: !!this.opts.preserve,
       powerPreference: 'high-performance', desynchronized: false,
     });
-    if (!gl) throw new Error('WebGL2 indisponible : mettez a jour votre navigateur ou vos pilotes.');
-    this.gl = gl;
+    if (typeof canvas.addEventListener !== 'function') return; // OffscreenCanvas d'un worker : pas de reprise
+    canvas.addEventListener('webglcontextlost', (e) => {
+      if (canvas !== this.canvas) return;
+      e.preventDefault(); // sans cela, le navigateur ne rend jamais le contexte
+      this.perdu = true;
+      clearTimeout(this._secours);
+      // pas de retour du contexte : un canvas neuf (le pilote a pu bloquer l'ancien)
+      this._secours = setTimeout(() => { if (this.perdu) this._canvasNeuf(); }, 3000);
+      if (this.onPerdu) { try { this.onPerdu(); } catch (_) {} }
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      if (canvas === this.canvas) this._retablir();
+    });
+  }
 
+  _canvasNeuf() {
+    const ancien = this.canvas;
+    if (!ancien.parentNode) return;
+    const neuf = ancien.cloneNode(false);
+    ancien.replaceWith(neuf);
+    this._brancher(neuf);
+    if (this.gl && !this.gl.isContextLost()) this._retablir();
+    else this._secours = setTimeout(() => { if (this.perdu) this._canvasNeuf(); }, 5000);
+  }
+
+  _retablir() {
+    clearTimeout(this._secours);
+    // tout ce qui vivait dans l'ancien contexte a disparu avec lui
+    this.pool = new Map();
+    this.texCache = new Map();
+    const w = this.w, h = this.h;
+    this._creer();
+    this.perdu = false;
+    if (w && h) this.setSize(w, h);
+    if (this.onRetabli) { try { this.onRetabli(); } catch (_) {} }
+  }
+
+  _creer() {
+    const gl = this.gl;
     this.progLayer = program(gl, S.VS_LAYER, S.FS_LAYER);
     this.progMask = program(gl, S.VS_FULL, S.FS_MASK);
     this.progDown = program(gl, S.VS_FULL, S.FS_DOWN);
@@ -97,7 +149,7 @@ export class Renderer {
     this.w = w; this.h = h;
     this.canvas.width = w; this.canvas.height = h;
     // les FBO du pool ne sont plus a la bonne taille : on repart de zero
-    for (const list of this.pool.values()) for (const f of list) f.dispose();
+    if (!this.perdu) for (const list of this.pool.values()) for (const f of list) f.dispose();
     this.pool.clear();
   }
 
@@ -130,6 +182,7 @@ export class Renderer {
   // -------------------------------------------------------------- textures
   /** Envoie une source (video, VideoFrame, bitmap, canvas) dans une texture. */
   upload(id, src, w, h) {
+    if (this.perdu) return null;
     const gl = this.gl;
     let e = this.texCache.get(id);
     if (!e) {
@@ -162,7 +215,7 @@ export class Renderer {
 
   dropTexture(id) {
     const e = this.texCache.get(id);
-    if (e) { this.gl.deleteTexture(e.tex); this.texCache.delete(id); }
+    if (e) { if (!this.perdu) this.gl.deleteTexture(e.tex); this.texCache.delete(id); }
   }
 
   // ------------------------------------------------------------------ rendu
@@ -173,6 +226,7 @@ export class Renderer {
    * @returns {Fbo} l'accumulateur (si toCanvas=false)
    */
   render(frame, toCanvas = true) {
+    if (this.perdu) return null;
     const gl = this.gl;
     const t0 = performance.now();
     this._releaseAll();

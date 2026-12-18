@@ -641,10 +641,10 @@ fn router(e: &Etat, req: &mut Request, p: &str, q: &HashMap<String, String>) -> 
                 vider_corps(req);
                 return Ok(json_rep(200, json!({ "cle": cle, "etat": "pret", "pct": 100 })));
             }
-            if proxy::est_en_cours(&cle) {
+            let Some(reservation) = proxy::reserver(&cle) else {
                 vider_corps(req);
                 return Ok(json_rep(200, avec_cle(proxy::etat(&e.cache, &cle))));
-            }
+            };
             // le fichier n'existe que dans le navigateur : on le recoit en flux
             let nom = Path::new(&qv("name")).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let ext = Path::new(&nom).extension().map(|x| format!(".{}", x.to_string_lossy())).unwrap_or_default();
@@ -655,7 +655,7 @@ fn router(e: &Etat, req: &mut Request, p: &str, q: &HashMap<String, String>) -> 
                 let _ = fs::remove_file(&tmp);
                 return Ok(json_rep(500, json!({ "error": format!("reception impossible : {x}") })));
             }
-            proxy::construire(tmp, e.cache.clone(), cle.clone());
+            proxy::construire(tmp, e.cache.clone(), reservation);
             Ok(json_rep(200, avec_cle(proxy::etat(&e.cache, &cle))))
         }
         ("/api/proxy/file", _) => {

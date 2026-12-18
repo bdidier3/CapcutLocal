@@ -516,14 +516,18 @@ export class ClipDecoder {
       while (!this.tStop) {
         const { value, done } = await this.treader.read();
         if (done || !value) break;
+        // ferme pendant l'attente (decodeur remplace, pilote graphique
+        // reinitialise) : l'image n'a plus de file ou aller, on la rend
+        if (this.tStop || !this.tq) { try { value.close(); } catch (_) {} break; }
         // File pleine = l'export a pris du retard sur la lecture. On SUSPEND
         // alors la lecture au lieu de jeter les images en attente : les jeter
         // ferait sauter le montage en avant, et la video finale sortirait
         // ACCELEREE. Mieux vaut un export un peu plus long qu'un rendu faux.
-        while (this.tq.length >= TRACK_QUEUE && !this.tStop) {
+        while (this.tq && this.tq.length >= TRACK_QUEUE && !this.tStop) {
           if (this.el && !this.el.paused) this.el.pause();
           await new Promise((r) => { this.tWake = r; setTimeout(r, 40); });
         }
+        if (this.tStop || !this.tq) { try { value.close(); } catch (_) {} break; }
         this._resumeTrack();
         // captureStream emet un INSTANTANE de l'image courante des l'ouverture de
         // la piste, avant meme que la lecture n'avance : c'est un doublon. Le
