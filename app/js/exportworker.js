@@ -87,7 +87,7 @@ self.onmessage = async (ev) => {
     const getDecoder = async (clip, media) => {
       let d = decoders.get(clip.id);
       if (!d) {
-        d = new ClipDecoder(lib, media, clip, { wantFps: o.fps });
+        d = new ClipDecoder(lib, media, clip, { wantFps: o.fps, premiereAttente: 30000 });
         decoders.set(clip.id, d);
         await d.init();
         // Sans DOM, les replis <video> sont hors de portee : on rend la main au
@@ -108,14 +108,16 @@ self.onmessage = async (ev) => {
         const media = mediaOf(project, a.clip);
         if (!media || !media.hasVideo) continue;
         const dec = await getDecoder(a.clip, media);
-        try {
-          const got = await dec.frameAt(sourceTime(a.clip, a.tLocal));
-          if (got) sources.set(a.clip.id, got);
-        } catch (e) {
-          // Une image perdue laisse la precedente a l ecran ; perdre la
-          // tranche entiere serait bien pire.
-          manquantes++;
+        // Une image perdue deviendrait noire dans la video : on reessaie
+        // (le decodeur materiel peut etre sature quelques instants).
+        let got = null;
+        for (let essai = 0; essai < 3 && !got; essai++) {
+          try { got = await dec.frameAt(sourceTime(a.clip, a.tLocal)); } catch (e) {
+            if (dec.fatal) break;
+          }
         }
+        if (got) sources.set(a.clip.id, got);
+        else manquantes++;
       }
 
       const frame = buildFrame(project, t, (clip) => sources.get(clip.id) || null, W, H);

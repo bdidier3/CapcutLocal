@@ -390,7 +390,10 @@ export class ClipDecoder {
     // Le delai ne compte pas l'attente du DISQUE : sur un disque dur USB deja
     // occupe, lire quelques Mo peut prendre plusieurs secondes sans que le
     // decodeur y soit pour rien. Le declarer bloque faisait perdre l'image.
-    const delai = this.gotAny ? 25000 : FIRST_FRAME_MS;
+    // L'export en tranches n'a aucun repli : il doit attendre la premiere image
+    // (6 decodeurs 4K lances ensemble la font attendre plusieurs secondes),
+    // sinon l'image manquante devient noire.
+    const delai = this.gotAny ? 25000 : (this.opts.premiereAttente || FIRST_FRAME_MS);
     const t0Attente = performance.now(), lu0 = this.readMs;
     while (performance.now() - t0Attente - (this.readMs - lu0) < delai) {
       if (this.fatal) throw this.fatal;
